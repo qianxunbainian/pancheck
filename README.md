@@ -191,7 +191,8 @@ API = 'http://localhost:8086'   # 在线体验站: https://check.xunsou.shop
 def check_chunk(links):
     body = json.dumps({'links': links}).encode()
     req = urllib.request.Request(API + '/api/check', data=body,
-                                 headers={'Content-Type': 'application/json'})
+                                 headers={'Content-Type': 'application/json',
+                                          'User-Agent': 'pancheck-client/1.0'})
     with urllib.request.urlopen(req, timeout=180) as r:   # 满额分片要留足超时
         return json.loads(r.read())['results']
 
@@ -214,7 +215,7 @@ print(f"共 {len(res)} 条，有效 {len(alive)} 条")
 ```js
 const r = await fetch('http://localhost:8086/api/check', {
   method: 'POST',
-  headers: {'Content-Type': 'application/json'},
+  headers: {'Content-Type': 'application/json', 'User-Agent': 'pancheck-client/1.0'},
   body: JSON.stringify({text: '把整段带链接的文案粘进来也行，提取码会自动认'})
 });
 const d = await r.json();
@@ -231,6 +232,7 @@ console.log(d.stats, d.results.filter(x => x.status === 'alive'));
 | 重试 | 放心重试：同一链接 48 小时内走缓存直接返回（结果带 `cached: true`），不会重复打网盘 |
 | 关键词检测 | `days` 越小越快，赶时间用 30；结果越新的关键词，缓存命中率越高 |
 | 公共体验站 | check.xunsou.shop 跑在一台小机器上，自部署请直连自己的实例，别拿它当生产接口刷 |
+| User-Agent | 在线体验站经 Cloudflare 转发，脚本调用**务必带一个正常 User-Agent**（如上例的 `pancheck-client/1.0`）；Python urllib、requests 的默认 UA 会被 Cloudflare 拦成 403。自部署实例无此限制 |
 
 ### 自部署环境变量
 
