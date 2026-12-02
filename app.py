@@ -895,4 +895,4 @@ class PooledServer(ThreadingHTTPServer):
 
 
 if __name__ == '__main__':
-    PooledServer(('0.0.0.0', 8080), H).serve_forever()
+    PooledServer(('0.0.0.0', int(os.environ.get('PANCHECK_PORT', '8080'))), H).serve_forever()
