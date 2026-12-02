@@ -558,10 +558,10 @@ def store_key(url):
     key = f'{p.scheme}://{p.netloc.lower()}{p.path}'
     # 百度 /share/init?surl=、天翼 /web/share?code= 形态的身份在查询参数里,不并入就会把这类链接全撞成同一条
     tail = p.path.rstrip('/')
-    if tail.endswith('/share/init'):
+    if tail.endswith('/init'):  # /share/init 与 /wap/init 都是这种形态,统一按 surl 归一(同一分享两种形态共用缓存)
         surl = (urllib.parse.parse_qs(p.query).get('surl') or [''])[0]
         if surl:
-            key += f'?surl={surl}'
+            key = f'{p.scheme}://{p.netloc.lower()}/init?surl={surl}'
     elif tail.endswith('/web/share'):
         code = (urllib.parse.parse_qs(p.query).get('code') or [''])[0]
         if code:
