@@ -48,13 +48,13 @@ flowchart LR
 
 | 网盘 | 判定方式 | 备注 |
 | --- | --- | --- |
-| 夸克 | 官方 sharepage token 接口 | |
-| UC | 官方 sharepage token 接口 | |
+| 夸克 | 官方 sharepage token 接口 | 带回资源标题；能区分「提取码不对」；qoark 备用域名同样支持 |
+| UC | 官方 sharepage token 接口 | 带回资源标题；能区分「提取码不对」 |
 | 阿里云盘 | 匿名分享接口 | 能识别「已被创建者取消」 |
 | 百度 | share/verify 接口 | `/s/1xxxx` 短链与 `/share/init?surl=` 长链都支持 |
-| 115 | share/snap 接口 | |
-| 123云盘 | share/info 接口 | |
-| 天翼 | getShareInfoByCodeV2 接口 | |
+| 115 | share/snap 接口 | 115cdn、anxia 等备用域名同样支持；能识别「分享已取消」 |
+| 123云盘 | share/info 接口 | 带回资源标题；失效信号明确（不存在/过期/取消均可判） |
+| 天翼 | getShareInfoByCodeV2 接口 | `/t/` 短链与 `/web/share?code=` 长链都支持；带回资源标题；能识别「审核未通过」 |
 | 光鸭 | 匿名分享凭证 + 文件列表两步验证 | 带回资源标题 |
 | 迅雷 | 风控令牌（设备签名换 captcha token）+ 分享状态接口 | 参数取自公开客户端实现；能区分「提取码不对」 |
 | 移动云盘 | getOutLinkInfoV6 接口（报文 AES-128-CBC 加密） | 仓库内含纯 Python AES 实现（已过 FIPS-197 测试向量），依然零依赖 |

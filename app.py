@@ -416,7 +416,7 @@ def check_pikpak(url, pwd):
     return verdict('unknown', 'PikPak 需验证码校验,暂无法匿名检测')
 
 PROVIDERS = [
-    ('quark',  ('pan.quark.cn',), check_quark),
+    ('quark',  ('pan.quark.cn', 'pan.qoark.cn'), check_quark),
     ('uc',     ('drive.uc.cn',), check_uc),
     ('aliyun', ('alipan.com', 'aliyundrive.com'), check_aliyun),
     ('baidu',  ('pan.baidu.com', 'yun.baidu.com'), check_baidu),
