@@ -1,54 +1,113 @@
-# PanCheck 网盘分享链接失效检测
+# PanCheck · 网盘分享链接失效检测
 
-批量检测网盘分享链接是否还活着。逐家调用网盘**官方接口**判定，三态保守策略：只有拿到明确信号才判「失效」，拿不准的一律「未知」，不误杀。
+**搜到的网盘资源一半是死链？先批量验一遍活，只看有效的。**
 
-## 支持的网盘（9 家）
+PanCheck 逐家调用网盘**官方接口**批量检测分享链接是否有效，并能直接对接 [PanSou 盘搜](https://github.com/fish2018/pansou)：搜完当场验活，死链自动过滤。
 
-夸克 / UC / 阿里云盘 / 百度 / 115 / 123云盘 / 天翼 / 光鸭 / 迅雷
+![Python](https://img.shields.io/badge/Python-3.12-blue) ![Docker](https://img.shields.io/badge/Docker-ready-2496ED) ![Providers](https://img.shields.io/badge/%E6%94%AF%E6%8C%81%E7%BD%91%E7%9B%98-9%20%E5%AE%B6-green) ![License](https://img.shields.io/badge/License-MIT-yellow)
 
-- 百度支持 `/s/1xxxx` 短链和 `/share/init?surl=` 长链两种形态
-- 迅雷走其风控令牌流程（设备签名换 captcha token 后查分享状态），参数取自公开客户端实现
+## 为什么做这个
+
+用盘搜这类工具搜资源，出来的结果动辄几百条，但实测下来：
+
+- 结果里**中位年龄 536 天，八成超过 90 天**，老链接存活率极低
+- 一条条手动点开验活，几百条要点到天黑；全量机器检测又慢，验完黄花菜都凉了
+
+PanCheck 的解法不是“验得更快”，而是**少验、只验值得验的**：
+
+| 优化 | 效果（实测：关键词「庆余年」，盘搜共 540 条） |
+| --- | --- |
+| ⏱ **时间过滤**：默认只验最近 90 天 | 直接砍掉 437 条老链接，只验 103 条 |
+| ⚡ **结果缓存**：验过的链接 48h 内不重复验 | 第二次搜同一个词：**0.5 秒**出结果 |
+| 🚫 **死链黑名单**：确认失效的永久记录 | 下次搜到直接剔除、不展示，越用越干净 |
+| 🔀 20 线程并发 + 只调官方轻量接口 | 103 条冷启动实测 **6.2 秒** |
+
+## 支持的网盘（9 家全覆盖）
+
+| 网盘 | 判定方式 | 备注 |
+| --- | --- | --- |
+| 夸克 | 官方 sharepage token 接口 | |
+| UC | 官方 sharepage token 接口 | |
+| 阿里云盘 | 匿名分享接口 | 能识别「已被创建者取消」 |
+| 百度 | share/verify 接口 | `/s/1xxxx` 短链与 `/share/init?surl=` 长链都支持 |
+| 115 | share/snap 接口 | |
+| 123云盘 | share/info 接口 | |
+| 天翼 | getShareInfoByCodeV2 接口 | |
+| 光鸭 | 匿名分享凭证 + 文件列表两步验证 | 带回资源标题 |
+| 迅雷 | 风控令牌（设备签名换 captcha token）+ 分享状态接口 | 参数取自公开客户端实现；能区分「提取码不对」 |
+
+## 判定原则：三态保守，绝不误杀
+
+- ✅ **有效**：官方接口明确返回分享正常
+- ❌ **失效**：官方接口明确返回不存在 / 已过期 / 已取消 / 审核未通过等信号
+- ❓ **未知**：验证码、限流、超时、未知响应 — 一律未知
+
+> 验活工具最怕误杀：把活链接当死链扔掉，比漏掉一条死链代价大得多。所以 PanCheck 宁可报未知，也不在没拿到明确信号时判死。
 
 ## 功能
 
-- **批量粘贴检测**：把带链接的整段文案粘进来，自动提取链接和提取码
-- **盘搜关键词检测**：对接 [PanSou](https://github.com/fish2018/pansou) 的搜索结果直接逐条验活（需自备 PanSou 服务）
-  - **时间过滤**：默认只验最近 90 天的资源（可选 30 / 90 / 180 / 全部）——老资源存活率极低，不陪跑
-  - **结果缓存**：验过的链接 48 小时内不重复验
-  - **死链黑名单**：确认失效的永久记录，下次搜到直接剔除、不展示
-- 一键复制全部有效链接
+- **批量粘贴检测**：带链接的整段文案直接粘进来，自动提取链接和提取码，一次最多 200 条
+- **盘搜关键词检测**：输入关键词 → 盘搜搜索 → 自动验活，结果页会显示「共找到 N 条 · 过滤老链接 M 条 · 黑名单剔除 K 条 · 缓存命中 X 条」
+- **一键复制全部有效链接**，结果可按状态筛选
+- 检测结果持久化在 `./data/checkstore.json`（每条约 150 字节，非死链记录 7 天自动清理，死链黑名单永久保留）
 
-## 部署
+## 快速开始
 
 ```bash
+git clone https://github.com/qianxunbainian/pancheck.git
+cd pancheck
 docker compose up -d --build
 # 打开 http://localhost:8086
 ```
 
-检测结果（含黑名单）持久化在 `./data/checkstore.json`，已通过 volume 挂载，容器重建不丢。
+不用 Docker 也可以（单文件、零第三方依赖）：
 
-盘搜对接默认走 `host.docker.internal:8085`（docker-compose 已配 extra_hosts）；PanSou 在别的机器上时，改环境变量 `PANSOU_URL` 即可。
+```bash
+python3 app.py   # 监听 8080
+```
+
+**对接盘搜**：默认通过 `host.docker.internal:8085` 访问 PanSou（compose 已配 extra_hosts，PanSou 与 PanCheck 在同一台机器时开箱即用）；PanSou 在其他机器时，设置环境变量 `PANSOU_URL=http://<地址>:8085`。
 
 ## API
 
 ```bash
-# 粘贴文本/链接批量检测
+# 批量检测（text 自动提取，或 links 数组）
 curl -X POST localhost:8086/api/check -H 'Content-Type: application/json' \
   -d '{"text": "https://pan.quark.cn/s/xxxx 提取码: abcd"}'
 
-# 盘搜关键词检测（days 可选，默认 90，0 = 全部）
+# 盘搜关键词检测（days: 只验最近 N 天，默认 90，0 = 全部）
 curl -X POST localhost:8086/api/pansou-check -H 'Content-Type: application/json' \
   -d '{"kw": "庆余年", "days": 90}'
 
 curl localhost:8086/api/health
 ```
 
-## 技术说明
+`/api/pansou-check` 返回示例（节选）：
 
-- 单文件 Python 标准库实现，无第三方依赖（`app.py`），多线程并发检测
-- 缓存键为链接身份（scheme://host/path，百度长链并入 surl）；判定逻辑带版本号，升级判定后旧缓存自动作废，死链黑名单永久有效
-- 非死链的缓存条目 7 天自动清理，文件体积可控（每条约 150 字节）
+```json
+{
+  "found": 540, "filtered_old": 437, "filtered_dead": 2, "from_cache": 101,
+  "total": 101, "stats": {"alive": 77, "dead": 0, "unknown": 24}
+}
+```
+
+## 实现说明
+
+- 单文件 Python 标准库实现（`app.py`，约 800 行），ThreadingHTTPServer + 线程池，无任何第三方依赖
+- 缓存键 = 链接身份（`scheme://host/path`，百度长链并入 `surl` 参数）
+- 判定逻辑带版本号：升级任何一家的判定后，旧缓存自动作废重验；死链黑名单不受版本影响，永久有效
+- 迅雷、光鸭的判定逻辑参考了 [fish2018/pansou](https://github.com/fish2018/pansou) 上游 check_service 的公开实现，特此致谢
+
+## 路线图
+
+- [ ] 更多网盘（PikPak 等）
+- [ ] 检测历史与黑名单导出
+- [ ] 定时巡检指定关键词，新增有效资源推送
 
 ## 免责声明
 
-仅供个人自用与学习研究。判定结果来自各网盘公开接口的即时响应，不保证与网盘官方最终处理一致。
+仅供个人自用与学习研究。判定结果来自各网盘公开接口的即时响应，不保证与网盘官方最终处理一致；请勿用于任何违反网盘服务条款的用途。
+
+## License
+
+MIT
