@@ -677,7 +677,7 @@ class H(BaseHTTPRequestHandler):
         self.send_json({'error': 'not found'}, 404)
 
 HTML = r'''<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>PanCheck 网盘失效检测</title>
 <style>
 :root{
@@ -695,8 +695,9 @@ button{font:inherit;cursor:pointer}
 .band{background:var(--ink);color:#e8edf4}
 .band-in{max-width:960px;margin:0 auto;padding:26px 20px 24px;display:flex;align-items:flex-start;gap:16px}
 .mark{flex:none;width:46px;height:46px;margin-top:2px}
-.brand h1{margin:0;font-size:27px;line-height:1.15;font-weight:700;letter-spacing:.2px}
+.brand h1{margin:0;font-size:clamp(20px,5.4vw,27px);line-height:1.15;font-weight:700;letter-spacing:.2px}
 .brand h1 .en{font-weight:800;letter-spacing:.4px}
+.brand h1 .zh{white-space:nowrap}
 .brand h1 .en em{font-style:normal;color:var(--cyan-b)}
 .brand p{margin:5px 0 0;color:#9fb0c6;font-size:13.5px}
 .donate-btn{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:7px;background:transparent;color:#f3c6cd;border:1px solid #4a2432;border-color:#5b3040;padding:8px 15px;border-radius:999px;font-size:14px;transition:background .15s,border-color .15s}
@@ -761,13 +762,50 @@ footer button:hover{text-decoration:underline}
 .qrs figcaption{margin-top:9px;font-size:13.5px;color:#3c4656}
 .qrs figcaption b{font-weight:600}
 .x{position:absolute;top:12px;right:12px;width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:#fff;font-size:16px;line-height:1;color:var(--mut)}
-@media (max-width:620px){.qrs{grid-template-columns:1fr}.verdicts{gap:22px}.band-in{padding:20px 16px}.wrap{padding:18px 14px 44px}}
+@media (max-width:640px){
+  .band-in{padding:20px 16px;flex-wrap:wrap;gap:10px 12px}
+  .mark{width:36px;height:36px}
+  .brand{flex:1 1 170px;min-width:0}
+  .brand p{font-size:12.5px}
+  .donate-btn{padding:7px 12px;font-size:13px}
+  .wrap{padding:18px max(14px, env(safe-area-inset-right)) 44px max(14px, env(safe-area-inset-left))}
+  .seg{gap:20px}
+  .seg button{min-height:44px}
+  .panel{padding:14px}
+  textarea{font-size:16px}
+  input[type=text]{font-size:16px}
+  .go{width:100%;padding:13px}
+  .funnel{display:grid;grid-template-columns:repeat(5,1fr);gap:0 8px}
+  .funnel div{padding:10px 0;margin-right:0}
+  .funnel b{font-size:17px}
+  .funnel span{font-size:11px;line-height:1.35;display:block}
+  .verdicts{gap:clamp(16px,5vw,34px)}
+  .verdicts b{font-size:clamp(23px,7vw,31px)}
+  .verdicts button{min-height:44px}
+  .toolbar button{padding:10px 16px}
+  /* 结果表变卡片行:首行 状态+网盘+说明,链接整行在下 */
+  table,tbody{display:block}
+  thead{display:none}
+  tbody tr{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:12px 14px}
+  tbody td{border:0;padding:0}
+  tbody td:nth-child(1){order:1}
+  tbody td:nth-child(2){order:2}
+  tbody td:nth-child(4){order:3;margin-left:auto;color:var(--mut);font-size:12.5px;text-align:right}
+  tbody td:nth-child(4) .note{display:inline;margin:0}
+  tbody td:nth-child(4) .note::before{content:" · "}
+  tbody td:nth-child(3){order:4;flex:1 1 100%;min-width:0;margin-top:3px}
+  /* 赞赏弹窗变底部抽屉 */
+  .overlay{align-items:flex-end;padding:0}
+  .modal{border-radius:18px 18px 0 0;max-height:88dvh;padding:22px 20px calc(20px + env(safe-area-inset-bottom))}
+  .qrs{grid-template-columns:1fr}
+  .qrs img{height:auto;max-height:290px}
+}
 @media (prefers-reduced-motion: no-preference){.overlay.open .modal{animation:up .18s ease-out}@keyframes up{from{transform:translateY(8px);opacity:.4}to{transform:none;opacity:1}}}
 </style></head><body>
 <header class="band"><div class="band-in">
   <svg class="mark" viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="21" cy="21" r="12.5" stroke="#22d3ee" stroke-width="3.4"/><path d="M30.5 30.5 42 42" stroke="#22d3ee" stroke-width="4.4" stroke-linecap="round"/><path d="M17.5 21h7M21 17.5v7" stroke="#e8edf4" stroke-width="2.6" stroke-linecap="round"/></svg>
   <div class="brand">
-    <h1><span class="en">Pan<em>Check</em></span> 网盘失效检测</h1>
+    <h1><span class="en">Pan<em>Check</em></span> <span class="zh">网盘失效检测</span></h1>
     <p>把搜到的分享链接先验一遍活，只留下能打开的。</p>
   </div>
   <button class="donate-btn" onclick="openDonate()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>赞赏支持</button>
