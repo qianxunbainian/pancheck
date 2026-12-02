@@ -470,6 +470,20 @@ def check_one(item):
         base.update(verdict('unknown', f'检测异常: {e}'))
     return base
 
+PANSOU_ENABLED = os.environ.get('PANCHECK_PANSOU', 'on').lower() != 'off'
+_rl_lock = threading.Lock()
+_rl_hits = {}
+def rl_allow(ip, limit=10, window=3600):
+    now = time.time()
+    with _rl_lock:
+        q = [t for t in _rl_hits.get(ip, []) if now - t < window]
+        if len(q) >= limit:
+            _rl_hits[ip] = q
+            return False
+        q.append(now)
+        _rl_hits[ip] = q
+        return True
+
 def run_checks(items):
     results, _ = run_checks_cached(items)
     return results
@@ -601,7 +615,7 @@ class H(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(body)
     def do_GET(self):
         if self.path == '/api/health':
-            self.send_json({'status': 'ok', 'providers': list(NAMES.keys())}); return
+            self.send_json({'status': 'ok', 'providers': list(NAMES.keys()), 'pansou': PANSOU_ENABLED}); return
         if self.path in ('/', '/index.html'):
             body = HTML.encode()
             self.send_response(200)
@@ -624,6 +638,11 @@ class H(BaseHTTPRequestHandler):
             stats = {k: sum(1 for r in results if r['status'] == k) for k in ('alive', 'dead', 'unknown')}
             self.send_json({'total': len(results), 'stats': stats, 'from_cache': from_cache, 'results': results}); return
         if self.path == '/api/pansou-check':
+            if not PANSOU_ENABLED:
+                self.send_json({'error': '在线体验版不开放关键词检测(保护盘搜服务),请使用粘贴检测,或自部署后开启'}, 403); return
+            ip = self.headers.get('CF-Connecting-IP') or (self.headers.get('X-Forwarded-For') or self.client_address[0]).split(',')[0].strip()
+            if not rl_allow(ip):
+                self.send_json({'error': '关键词检测调用太频繁(每个 IP 每小时上限 10 次),请稍后再试'}, 429); return
             kw = (payload.get('kw') or '').strip()
             if not kw: self.send_json({'error': '缺少关键词'}, 400); return
             try:
@@ -864,8 +883,13 @@ footer button:hover{text-decoration:underline}
 </div>
 
 <script>
-let ALL=[], FILTER='all', LAST=null;
+let ALL=[], FILTER='all', LAST=null, PANSOU_OFF=false;
+fetch('/api/health').then(r=>r.json()).then(d=>{ if(d.pansou===false){ PANSOU_OFF=true; document.getElementById('tabSearch').style.opacity=.45; } }).catch(()=>{});
 function switchTab(t){
+  if(t=='search' && PANSOU_OFF){
+    document.getElementById('out').innerHTML='<div class="empty">在线体验版不开放盘搜关键词检测 —— 公共盘搜接口扛不住所有人调用。批量粘贴检测照常可用;想要关键词检测,可以按 GitHub 仓库的说明自部署 PanCheck,接上你自己的盘搜。</div>';
+    return;
+  }
   document.getElementById('tabPaste').classList.toggle('on',t=='paste');
   document.getElementById('tabSearch').classList.toggle('on',t=='search');
   document.getElementById('panePaste').style.display=t=='paste'?'':'none';

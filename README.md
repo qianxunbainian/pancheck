@@ -140,6 +140,8 @@ curl -X POST localhost:8086/api/check -H 'Content-Type: application/json' \
 
 先调盘搜按关键词搜出全部网盘链接，再过滤、验活（需服务端配好 `PANSOU_URL`）。
 
+> 保护说明：关键词检测会真实调用你自己的盘搜，别把它无防护地公开给所有人。此接口内置限流（每个 IP 每小时最多 10 次）；官方在线体验站已用 `PANCHECK_PANSOU=off` 关闭此功能，只开放粘贴检测。
+
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
 | `kw` | 字符串 | 关键词，必填 |
@@ -241,6 +243,7 @@ console.log(d.stats, d.results.filter(x => x.status === 'alive'));
 | `PANSOU_URL` | `http://host.docker.internal:8085` | 盘搜地址，关键词检测用 |
 | `PANCHECK_STORE` | `./data/checkstore.json` | 缓存 + 死链黑名单的存储文件 |
 | `PANCHECK_PORT` | `8080` | 监听端口（Docker 部署映射到宿主机 8086） |
+| `PANCHECK_PANSOU` | `on` | 设为 `off` 时关闭盘搜关键词检测（公开体验站建议关闭，保护盘搜接口） |
 
 
 ## 实现说明
