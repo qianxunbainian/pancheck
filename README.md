@@ -8,6 +8,10 @@
 
 ![Python](https://img.shields.io/badge/Python-3.12-blue) ![Docker](https://img.shields.io/badge/Docker-ready-2496ED) ![Providers](https://img.shields.io/badge/%E6%94%AF%E6%8C%81%E7%BD%91%E7%9B%98-10%20%E5%AE%B6-green) ![Dependencies](https://img.shields.io/badge/%E4%BE%9D%E8%B5%96-%E9%9B%B6-orange) ![License](https://img.shields.io/badge/License-MIT-yellow)
 
+### 🌐 在线体验：[check.xunsou.shop](https://check.xunsou.shop)
+
+免部署，打开就能用。
+
 </div>
 
 ---
