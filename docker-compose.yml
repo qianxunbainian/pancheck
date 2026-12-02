@@ -1,0 +1,14 @@
+services:
+  pancheck:
+    build: .
+    image: pancheck:latest
+    container_name: pancheck-app
+    ports:
+      - "8086:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - PANCHECK_STORE=/app/data/checkstore.json
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
