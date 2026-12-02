@@ -1,10 +1,20 @@
-# PanCheck · 网盘分享链接失效检测
+<div align="center">
+
+<img src="assets/banner.jpg" alt="PanCheck" width="880">
 
 **搜到的网盘资源一半是死链？先批量验一遍活，只看有效的。**
 
-PanCheck 逐家调用网盘**官方接口**批量检测分享链接是否有效，并能直接对接 [PanSou 盘搜](https://github.com/fish2018/pansou)：搜完当场验活，死链自动过滤。
+逐家调用网盘**官方接口**批量检测分享链接是否有效 · 无缝对接 [PanSou 盘搜](https://github.com/fish2018/pansou)，搜完当场验活
 
-![Python](https://img.shields.io/badge/Python-3.12-blue) ![Docker](https://img.shields.io/badge/Docker-ready-2496ED) ![Providers](https://img.shields.io/badge/%E6%94%AF%E6%8C%81%E7%BD%91%E7%9B%98-9%20%E5%AE%B6-green) ![License](https://img.shields.io/badge/License-MIT-yellow)
+![Python](https://img.shields.io/badge/Python-3.12-blue) ![Docker](https://img.shields.io/badge/Docker-ready-2496ED) ![Providers](https://img.shields.io/badge/%E6%94%AF%E6%8C%81%E7%BD%91%E7%9B%98-9%20%E5%AE%B6-green) ![Dependencies](https://img.shields.io/badge/%E4%BE%9D%E8%B5%96-%E9%9B%B6-orange) ![License](https://img.shields.io/badge/License-MIT-yellow)
+
+</div>
+
+---
+
+## 界面预览
+
+<img src="assets/screenshot.png" alt="PanCheck 界面" width="880">
 
 ## 为什么做这个
 
@@ -21,6 +31,18 @@ PanCheck 的解法不是“验得更快”，而是**少验、只验值得验的
 | ⚡ **结果缓存**：验过的链接 48h 内不重复验 | 第二次搜同一个词：**0.5 秒**出结果 |
 | 🚫 **死链黑名单**：确认失效的永久记录 | 下次搜到直接剔除、不展示，越用越干净 |
 | 🔀 20 线程并发 + 只调官方轻量接口 | 103 条冷启动实测 **6.2 秒** |
+
+## 工作流程
+
+```mermaid
+flowchart LR
+    A[关键词 / 粘贴链接] --> B[盘搜搜索 / 链接提取]
+    B --> C{时间过滤<br/>默认 90 天}
+    C --> D{黑名单 & 缓存<br/>48h 内验过的跳过}
+    D --> E[官方接口并发验活<br/>9 家网盘]
+    E --> F[✅ 有效 / ❌ 失效 / ❓ 未知]
+    F --> G[死链写入黑名单<br/>越用越干净]
+```
 
 ## 支持的网盘（9 家全覆盖）
 
@@ -86,8 +108,8 @@ curl localhost:8086/api/health
 
 ```json
 {
-  "found": 540, "filtered_old": 437, "filtered_dead": 2, "from_cache": 101,
-  "total": 101, "stats": {"alive": 77, "dead": 0, "unknown": 24}
+  "found": 540, "filtered_old": 437, "filtered_dead": 0, "from_cache": 0,
+  "total": 103, "stats": {"alive": 97, "dead": 4, "unknown": 2}
 }
 ```
 
