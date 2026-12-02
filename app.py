@@ -816,8 +816,10 @@ footer button:hover{text-decoration:underline}
   /* 赞赏弹窗变底部抽屉 */
   .overlay{align-items:flex-end;padding:0}
   .modal{border-radius:18px 18px 0 0;max-height:88dvh;padding:22px 20px calc(20px + env(safe-area-inset-bottom))}
-  .qrs{grid-template-columns:1fr}
-  .qrs img{height:auto;max-height:290px}
+  .qrs{grid-template-columns:1fr 1fr;gap:12px}
+  .qrs img{height:186px}
+  .qrs figcaption{font-size:12px;margin-top:8px;line-height:1.45}
+  .modal p{font-size:13.5px}
 }
 @media (prefers-reduced-motion: no-preference){.overlay.open .modal{animation:up .18s ease-out}@keyframes up{from{transform:translateY(8px);opacity:.4}to{transform:none;opacity:1}}}
 </style></head><body>
