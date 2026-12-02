@@ -872,7 +872,7 @@ footer a:hover{text-decoration:underline}
   <div id="out"><div class="empty">还没有检测结果。把链接粘进来，或用关键词从盘搜搜一遍。</div></div>
 
   <footer>
-    <span>PanCheck · 单文件、零依赖，判定只认各家官方接口的明确信号。© 2026 寻搜科技 · 微信 qxbn22</span>
+    <span>PanCheck · © 2026 寻搜科技 · 微信 qxbn22</span>
     <a href="https://github.com/qianxunbainian/pancheck" target="_blank" rel="noopener">GitHub 开源仓库</a>
     <button onclick="openDonate()">觉得好用，请作者喝杯咖啡</button>
   </footer>
