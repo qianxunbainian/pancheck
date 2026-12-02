@@ -719,7 +719,11 @@ button{font:inherit;cursor:pointer}
 .brand h1 .zh{white-space:nowrap}
 .brand h1 .en em{font-style:normal;color:var(--cyan-b)}
 .brand p{margin:5px 0 0;color:#9fb0c6;font-size:13.5px}
-.donate-btn{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:7px;background:transparent;color:#f3c6cd;border:1px solid #4a2432;border-color:#5b3040;padding:8px 15px;border-radius:999px;font-size:14px;transition:background .15s,border-color .15s}
+.band-actions{margin-left:auto;flex:none;display:flex;gap:10px;align-items:center}
+.gh-btn{display:inline-flex;align-items:center;gap:7px;color:#dbe7f3;border:1px solid #2c4258;padding:8px 15px;border-radius:999px;font-size:14px;text-decoration:none;transition:background .15s,border-color .15s}
+.gh-btn:hover{background:rgba(56,189,248,.12);border-color:#41648a}
+.gh-btn svg{width:16px;height:16px;fill:#dbe7f3}
+.donate-btn{flex:none;display:inline-flex;align-items:center;gap:7px;background:transparent;color:#f3c6cd;border:1px solid #4a2432;border-color:#5b3040;padding:8px 15px;border-radius:999px;font-size:14px;transition:background .15s,border-color .15s}
 .donate-btn:hover{background:#1a0f18;background:rgba(198,47,59,.14);border-color:#8a4353}
 .donate-btn svg{width:16px;height:16px;fill:#f0838f}
 /* ---------- layout ---------- */
@@ -769,6 +773,8 @@ a:hover{text-decoration:underline}
 footer{margin-top:44px;padding-top:18px;border-top:1px solid var(--line);color:var(--mut);font-size:13px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 footer button{background:none;border:0;color:#b03a46;padding:0;font-size:13px}
 footer button:hover{text-decoration:underline}
+footer a{color:var(--teal);text-decoration:none}
+footer a:hover{text-decoration:underline}
 /* ---------- donate modal ---------- */
 .overlay{position:fixed;inset:0;background:rgba(8,15,28,.62);display:none;align-items:center;justify-content:center;padding:18px;z-index:50}
 .overlay.open{display:flex}
@@ -787,6 +793,8 @@ footer button:hover{text-decoration:underline}
   .brand{flex:1 1 170px;min-width:0}
   .brand p{font-size:12.5px}
   .donate-btn{padding:7px 12px;font-size:13px}
+  .gh-btn{padding:7px 12px;font-size:13px}
+  .band-actions{gap:8px}
   .wrap{padding:18px max(14px, env(safe-area-inset-right)) 44px max(14px, env(safe-area-inset-left))}
   .seg{gap:20px}
   .seg button{min-height:44px}
@@ -829,7 +837,10 @@ footer button:hover{text-decoration:underline}
     <h1><span class="en">Pan<em>Check</em></span> <span class="zh">网盘失效检测</span></h1>
     <p>把搜到的分享链接先验一遍活，只留下能打开的。</p>
   </div>
-  <button class="donate-btn" onclick="openDonate()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>赞赏支持</button>
+  <div class="band-actions">
+    <a class="gh-btn" href="https://github.com/qianxunbainian/pancheck" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>GitHub 开源</a>
+    <button class="donate-btn" onclick="openDonate()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>赞赏支持</button>
+  </div>
 </div></header>
 
 <div class="wrap">
@@ -862,6 +873,7 @@ footer button:hover{text-decoration:underline}
 
   <footer>
     <span>PanCheck · 单文件、零依赖，判定只认各家官方接口的明确信号。© 2026 寻搜科技 · 微信 qxbn22</span>
+    <a href="https://github.com/qianxunbainian/pancheck" target="_blank" rel="noopener">GitHub 开源仓库</a>
     <button onclick="openDonate()">觉得好用，请作者喝杯咖啡</button>
   </footer>
 </div>
