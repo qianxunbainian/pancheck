@@ -96,21 +96,61 @@ python3 app.py   # 监听 8080
 
 **对接盘搜**：默认通过 `host.docker.internal:8085` 访问 PanSou（compose 已配 extra_hosts，PanSou 与 PanCheck 在同一台机器时开箱即用）；PanSou 在其他机器时，设置环境变量 `PANSOU_URL=http://<地址>:8085`。
 
-## API
+## API 文档
+
+所有接口均为 JSON 进出（UTF-8）。下例以本地部署 `localhost:8086` 为准，在线体验站把地址换成 `https://check.xunsou.shop` 即可。
+
+### GET /api/health — 存活检查
 
 ```bash
-# 批量检测（text 自动提取，或 links 数组）
-curl -X POST localhost:8086/api/check -H 'Content-Type: application/json' \
-  -d '{"text": "https://pan.quark.cn/s/xxxx 提取码: abcd"}'
-
-# 盘搜关键词检测（days: 只验最近 N 天，默认 90，0 = 全部）
-curl -X POST localhost:8086/api/pansou-check -H 'Content-Type: application/json' \
-  -d '{"kw": "庆余年", "days": 90}'
-
 curl localhost:8086/api/health
+# {"status": "ok", "providers": ["quark", "uc", "aliyun", "baidu", "115", "123",
+#  "tianyi", "xunlei", "guangya", "mobile", "pikpak", "magnet", "other"]}
 ```
 
-`/api/pansou-check` 返回示例（节选）：
+### POST /api/check — 批量检测链接
+
+请求参数（二选一，可混用）：
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `links` | 数组 | 每项是 `{"url": "...", "password": "提取码"}`，也可直接给 URL 字符串；`password` 可省略 |
+| `text` | 字符串 | 整段文案，自动提取其中的链接与提取码（单请求最多提取 200 条） |
+
+```bash
+curl -X POST localhost:8086/api/check -H 'Content-Type: application/json' \
+  -d '{"text": "https://pan.quark.cn/s/xxxx 提取码: abcd"}'
+```
+
+返回字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `total` | 本次返回的结果条数 |
+| `stats` | `{"alive": 有效数, "dead": 失效数, "unknown": 未知数}` |
+| `from_cache` | 其中多少条命中 48 小时缓存（未实际请求网盘） |
+| `results[].url` | 原链接 |
+| `results[].provider` / `provider_name` | 网盘标识 / 中文名 |
+| `results[].status` | `alive` 有效 / `dead` 失效 / `unknown` 未知 |
+| `results[].reason` | 判定说明，如「分享正常」「分享已取消」「提取码不对」 |
+| `results[].title` | 资源标题（能带回时才有） |
+| `results[].cached` | 该条是否来自缓存（命中时为 `true`） |
+
+### POST /api/pansou-check — 盘搜关键词检测
+
+先调盘搜按关键词搜出全部网盘链接，再过滤、验活（需服务端配好 `PANSOU_URL`）。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `kw` | 字符串 | 关键词，必填 |
+| `days` | 整数 | 只验最近 N 天的资源，默认 90；`0` = 全部（慢） |
+
+```bash
+curl -X POST localhost:8086/api/pansou-check -H 'Content-Type: application/json' \
+  -d '{"kw": "庆余年", "days": 90}'
+```
+
+返回在 `/api/check` 的基础上多出漏斗字段，`results[]` 另带 `note`（盘搜里的资源备注）：
 
 ```json
 {
@@ -118,6 +158,88 @@ curl localhost:8086/api/health
   "total": 113, "stats": {"alive": 102, "dead": 8, "unknown": 3}
 }
 ```
+
+| 字段 | 说明 |
+| --- | --- |
+| `found` | 盘搜共搜到的链接数 |
+| `filtered_old` | 被时间过滤掉的老链接数 |
+| `filtered_dead` | 被死链黑名单直接剔除的数 |
+
+### 状态码与错误
+
+错误时返回 `{"error": "说明"}`：
+
+| 状态码 | 场景 |
+| --- | --- |
+| 200 | 正常（单条链接判不出是 `unknown`，不是接口错误） |
+| 400 | 没识别到链接 / 缺少关键词 |
+| 404 | 路径不存在 |
+| 502 | 盘搜调用失败（关键词检测时） |
+
+## 调用教程
+
+### Python：分片 + 并发批量检测
+
+服务端内部已经是 20 线程并发验活，客户端要做的是**分片**（每请求 ≤ 200 条）再**少量并行**。下面是只用标准库的完整示例：把一大批链接分片并发检测，最后汇总有效链接。
+
+```python
+import json, urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+API = 'http://localhost:8086'   # 在线体验站: https://check.xunsou.shop
+
+def check_chunk(links):
+    body = json.dumps({'links': links}).encode()
+    req = urllib.request.Request(API + '/api/check', data=body,
+                                 headers={'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=180) as r:   # 满额分片要留足超时
+        return json.loads(r.read())['results']
+
+def check_all(urls, chunk=200, workers=3):
+    chunks = [urls[i:i + chunk] for i in range(0, len(urls), chunk)]
+    results = []
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for part in ex.map(check_chunk, chunks):
+            results.extend(part)
+    return results
+
+urls = ['https://pan.quark.cn/s/xxxx', 'https://pan.baidu.com/s/1yyyy']  # 换成你的链接列表
+res = check_all(urls)
+alive = [r['url'] for r in res if r['status'] == 'alive']
+print(f"共 {len(res)} 条，有效 {len(alive)} 条")
+```
+
+### JavaScript：一行 fetch
+
+```js
+const r = await fetch('http://localhost:8086/api/check', {
+  method: 'POST',
+  headers: {'Content-Type': 'application/json'},
+  body: JSON.stringify({text: '把整段带链接的文案粘进来也行，提取码会自动认'})
+});
+const d = await r.json();
+console.log(d.stats, d.results.filter(x => x.status === 'alive'));
+```
+
+### 并发与超时建议
+
+| 事项 | 建议 |
+| --- | --- |
+| 单请求条数 | ≤ 200 条（`text` 提取同样以 200 封顶），多了自己分片 |
+| 客户端并发 | 2–4 个请求并行足够；服务端内部还有 20 线程，再高纯属给各家网盘接口添堵 |
+| 超时 | 按 200 条满额预留 **120–180 秒**；百条级冷启动实测约 6 秒 |
+| 重试 | 放心重试：同一链接 48 小时内走缓存直接返回（结果带 `cached: true`），不会重复打网盘 |
+| 关键词检测 | `days` 越小越快，赶时间用 30；结果越新的关键词，缓存命中率越高 |
+| 公共体验站 | check.xunsou.shop 跑在一台小机器上，自部署请直连自己的实例，别拿它当生产接口刷 |
+
+### 自部署环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PANSOU_URL` | `http://host.docker.internal:8085` | 盘搜地址，关键词检测用 |
+| `PANCHECK_STORE` | `./data/checkstore.json` | 缓存 + 死链黑名单的存储文件 |
+| `PANCHECK_PORT` | `8080` | 监听端口（Docker 部署映射到宿主机 8086） |
+
 
 ## 实现说明
 
