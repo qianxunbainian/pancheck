@@ -152,9 +152,17 @@ def check_123(url, pwd):
 
 def check_tianyi(url, pwd):
     m = re.search(r'/t/([A-Za-z0-9]+)', url)
-    if not m: return verdict('unknown', '链接格式无法识别')
+    if m:
+        code = m.group(1)
+    else:
+        # 另一种常见形态:/web/share?code=xxxx,code 在查询参数里
+        q0 = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        cand = (q0.get('code') or [''])[0]
+        if not re.fullmatch(r'[A-Za-z0-9]+', cand or ''):
+            return verdict('unknown', '链接格式无法识别')
+        code = cand
     try:
-        s, b = http_req(f'https://cloud.189.cn/api/open/share/getShareInfoByCodeV2.action?shareCode={m.group(1)}')
+        s, b = http_req(f'https://cloud.189.cn/api/open/share/getShareInfoByCodeV2.action?shareCode={code}')
     except urllib.error.HTTPError as e:
         b = e.read().decode('utf-8', 'ignore')
         cm = re.search(r'<code>([^<]+)</code>', b)
@@ -334,7 +342,7 @@ def run_checks(items):
 STORE_PATH = os.environ.get('PANCHECK_STORE') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'checkstore.json')
 CACHE_TTL = 48 * 3600
 # 判定逻辑版本:改任何一家的判定就 +1,旧版存下的非 dead 结果自动作废重验(dead 黑名单不受影响,永久有效)
-CHECKS_VERSION = 2
+CHECKS_VERSION = 3
 _store = {}
 _store_lock = threading.Lock()
 _store_dirty_at = 0.0
@@ -342,11 +350,16 @@ _store_dirty_at = 0.0
 def store_key(url):
     p = urllib.parse.urlparse(url.strip())
     key = f'{p.scheme}://{p.netloc.lower()}{p.path}'
-    # 百度 /share/init?surl= 形态的身份在查询参数里,不并入就会把所有这类链接撞成同一条
-    if p.path.rstrip('/').endswith('/share/init'):
+    # 百度 /share/init?surl=、天翼 /web/share?code= 形态的身份在查询参数里,不并入就会把这类链接全撞成同一条
+    tail = p.path.rstrip('/')
+    if tail.endswith('/share/init'):
         surl = (urllib.parse.parse_qs(p.query).get('surl') or [''])[0]
         if surl:
             key += f'?surl={surl}'
+    elif tail.endswith('/web/share'):
+        code = (urllib.parse.parse_qs(p.query).get('code') or [''])[0]
+        if code:
+            key += f'?code={code}'
     return key
 
 def store_load():
