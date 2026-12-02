@@ -93,7 +93,7 @@ curl localhost:8086/api/health
 
 ## 实现说明
 
-- 单文件 Python 标准库实现（`app.py`，约 800 行），ThreadingHTTPServer + 线程池，无任何第三方依赖
+- 单文件 Python 标准库实现（`app.py`，约 600 行），ThreadingHTTPServer + 线程池，无任何第三方依赖
 - 缓存键 = 链接身份（`scheme://host/path`，百度长链并入 `surl` 参数）
 - 判定逻辑带版本号：升级任何一家的判定后，旧缓存自动作废重验；死链黑名单不受版本影响，永久有效
 - 迅雷、光鸭的判定逻辑参考了 [fish2018/pansou](https://github.com/fish2018/pansou) 上游 check_service 的公开实现，特此致谢
