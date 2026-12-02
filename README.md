@@ -178,6 +178,16 @@ curl -X POST localhost:8086/api/pansou-check -H 'Content-Type: application/json'
 | 404 | 路径不存在 |
 | 502 | 盘搜调用失败（关键词检测时） |
 
+## 流式模式（NDJSON）
+
+两个检测接口都支持流式返回：请求体里加 `"stream": true`，响应改为逐行 JSON（`application/x-ndjson`），验出一条推一条，不用等整批：
+
+- `{"type":"meta","total":113,...}` — 先行到达，关键词模式还带 `found / filtered_old / filtered_dead`
+- `{"type":"result","result":{...}}` — 每条结果一行，字段与经典模式的 results 元素一致
+- `{"type":"done","stats":{...},"from_cache":N}` — 收尾行，最终统计
+
+不传 `stream` 时行为与原来完全一致。官方网页用的就是流式模式：首条结果约 1 秒上屏，后面陆续补齐。服务端为此做了连接复用（同一网盘共用长连接）、按网盘分组的并发池（慢网盘不堵快网盘）和迅雷风控 token 缓存。
+
 ## 调用教程
 
 ### Python：分片 + 并发批量检测

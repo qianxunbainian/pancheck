@@ -2,15 +2,22 @@
 # PanCheck - 网盘分享链接失效检测 (stdlib only)
 # 三态保守判定: alive / dead / unknown。只有拿到网盘官方接口的明确信号才判 dead,
 # 验证码/限流/超时/未知响应一律 unknown,避免误杀。
-import base64, hashlib, json, os, re, threading, time, urllib.request, urllib.parse, urllib.error, http.cookiejar
+import base64, hashlib, http.client, io, json, os, re, ssl, threading, time, urllib.request, urllib.parse, urllib.error, http.cookiejar
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 UA = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'}
-TIMEOUT = 12
+TIMEOUT = 7  # 单次验活请求的读取超时(秒);盘搜搜索单独用 30s
+CONNECT_TIMEOUT = 6  # 建连/握手超时:正常握手 <1s,6s 已留足余量;给太多会让个别坏链接拖住整批尾巴
 
-def http_req(url, data=None, headers=None, opener=None, form=False):
+_CTX = ssl.create_default_context()
+_tls = threading.local()
+def _conns():
+    if not hasattr(_tls, 'conns'): _tls.conns = {}
+    return _tls.conns
+
+def http_req(url, data=None, headers=None, opener=None, form=False, timeout=None):
     h = dict(UA); h.update(headers or {})
     body = None
     if data is not None:
@@ -20,10 +27,45 @@ def http_req(url, data=None, headers=None, opener=None, form=False):
             body = json.dumps(data).encode(); h['Content-Type'] = 'application/json'
         else:
             body = data.encode()
-    r = urllib.request.Request(url, data=body, headers=h)
-    op = opener or urllib.request.build_opener()
-    with op.open(r, timeout=TIMEOUT) as resp:
-        return resp.status, resp.read().decode('utf-8', 'ignore')
+    to = timeout or TIMEOUT
+    if opener is not None:
+        r = urllib.request.Request(url, data=body, headers=h)
+        with opener.open(r, timeout=to) as resp:
+            return resp.status, resp.read().decode('utf-8', 'ignore')
+    p = urllib.parse.urlparse(url)
+    port = p.port or (443 if p.scheme == 'https' else 80)
+    key = (p.scheme, p.hostname, port)
+    path = p.path or '/'
+    if p.query: path += '?' + p.query
+    method = 'POST' if data is not None else 'GET'
+    conns = _conns()
+    for attempt in (1, 2):
+        conn = conns.get(key)
+        if conn is None:
+            if p.scheme == 'https':
+                conn = http.client.HTTPSConnection(p.hostname, port, timeout=CONNECT_TIMEOUT, context=_CTX)
+            else:
+                conn = http.client.HTTPConnection(p.hostname, port, timeout=CONNECT_TIMEOUT)
+            conns[key] = conn
+        try:
+            if conn.sock is None:
+                conn.connect()
+            conn.sock.settimeout(to)
+            conn.request(method, path, body=body, headers=h)
+            resp = conn.getresponse()
+            raw = resp.read()
+            if resp.status >= 400:
+                raise urllib.error.HTTPError(url, resp.status, resp.reason, resp.headers, io.BytesIO(raw))
+            return resp.status, raw.decode('utf-8', 'ignore')
+        except urllib.error.HTTPError:
+            raise
+        except Exception as e:
+            try: conn.close()
+            except Exception: pass
+            conns.pop(key, None)
+            if attempt == 2: raise
+            if 'handshake' in str(e) or 'timed out' in str(e):
+                time.sleep(0.4)
 
 def verdict(status, reason, title=''):
     return {'status': status, 'reason': reason, 'title': title}
@@ -199,7 +241,19 @@ XL_SALTS = ['uWRwO7gPfdPB/0NfPtfQO+71', 'F93x+qPluYy6jdgNpq+lwdH1ap6WOM+nfz8/V',
             'dQhzbhzFRcawnsZqRETT9AuPAJ+wTQso82mRv', 'SAH98AmLZLRa6DB2u68sGhyiDh15guJpXhBzI', 'unqfo7Z64Rie9RNHMOB',
             '7yxUdFADp3DOBvXdz0DPuKNVT35wqa5z0DEyEvf', 'RBG', 'ThTWPG5eC0UBqlbQ+04nZAptqGCdpv9o55A']
 
+_xl_cache = {'v': None, 'ts': 0.0}
+_xl_lock = threading.Lock()
 def xunlei_captcha_token():
+    if _xl_cache['v'] and time.time() - _xl_cache['ts'] < 300:
+        return _xl_cache['v']
+    with _xl_lock:
+        if _xl_cache['v'] and time.time() - _xl_cache['ts'] < 300:
+            return _xl_cache['v']
+        v = _xunlei_token_fresh()
+        _xl_cache['v'] = v; _xl_cache['ts'] = time.time()
+        return v
+
+def _xunlei_token_fresh():
     """迅雷风控的设备签名流程(参数与签名算法同盘搜 check_service 的公开实现):
     先向 shield/captcha/init 换一个 captcha_token,多数时候直接下发、不弹交互验证。"""
     ts = str(int(time.time() * 1000))
@@ -494,7 +548,7 @@ def run_checks(items):
 STORE_PATH = os.environ.get('PANCHECK_STORE') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'checkstore.json')
 CACHE_TTL = 48 * 3600
 # 判定逻辑版本:改任何一家的判定就 +1,旧版存下的非 dead 结果自动作废重验(dead 黑名单不受影响,永久有效)
-CHECKS_VERSION = 4
+CHECKS_VERSION = 5
 _store = {}
 _store_lock = threading.Lock()
 _store_dirty_at = 0.0
@@ -522,20 +576,26 @@ def store_load():
     except Exception:
         _store = {}
 
+_flush_lock = threading.Lock()
 def store_flush(force=False):
     global _store_dirty_at
-    now = time.time()
-    if not force and now - _store_dirty_at < 5:
+    if not _flush_lock.acquire(blocking=False):
         return
-    _store_dirty_at = now
     try:
-        os.makedirs(os.path.dirname(STORE_PATH), exist_ok=True)
-        tmp = STORE_PATH + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(_store, f, ensure_ascii=False)
-        os.replace(tmp, STORE_PATH)
-    except Exception:
-        pass
+        now = time.time()
+        if not force and now - _store_dirty_at < 5:
+            return
+        _store_dirty_at = now
+        try:
+            os.makedirs(os.path.dirname(STORE_PATH), exist_ok=True)
+            tmp = STORE_PATH + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(_store, f, ensure_ascii=False)
+            os.replace(tmp, STORE_PATH)
+        except Exception:
+            pass
+    finally:
+        _flush_lock.release()
 
 def store_get(url):
     """命中返回结果 dict(带 cached 标记);dead 永不过期,其余 48h。"""
@@ -565,7 +625,9 @@ def store_put(url, result):
         _store[store_key(url)] = {'s': result['status'], 'r': result['reason'], 't': result.get('title', ''), 'ts': time.time(), 'v': CHECKS_VERSION}
     store_flush()
 
-def run_checks_cached(items):
+PROV_CAPS = {'baidu': 10, 'xunlei': 10, 'guangya': 12, 'quark': 16, 'uc': 16}
+
+def run_checks_cached(items, on_result=None):
     """先查缓存/黑名单,只把没查过的送去实测;返回 (results, from_cache 数)。"""
     items = items[:200]
     results = [None] * len(items)
@@ -582,14 +644,27 @@ def run_checks_cached(items):
             r.update(hit)
             results[i] = r
             from_cache += 1
+            if on_result: on_result(r)
         else:
             todo.append(i)
     if todo:
-        with ThreadPoolExecutor(max_workers=20) as ex:
-            fresh = list(ex.map(lambda i: check_one(items[i]), todo))
-        for i, r in zip(todo, fresh):
-            results[i] = r
-            store_put(r['url'], r)
+        # 按网盘分组,每组一个独立线程池按自己的并发上限跑:慢网盘不再堵住快网盘
+        groups = {}
+        for i in todo:
+            groups.setdefault(detect_provider(items[i]['url'])[0], []).append(i)
+        emit_lock = threading.Lock()
+        def run_group(provider, idxs):
+            with ThreadPoolExecutor(max_workers=PROV_CAPS.get(provider, 20)) as ex:
+                futs = {ex.submit(check_one, items[i]): i for i in idxs}
+                for fut in as_completed(futs):
+                    i = futs[fut]
+                    r = fut.result()
+                    results[i] = r
+                    store_put(r['url'], r)
+                    if on_result:
+                        with emit_lock: on_result(r)
+        with ThreadPoolExecutor(max_workers=len(groups)) as gex:
+            list(gex.map(lambda kv: run_group(kv[0], kv[1]), groups.items()))
         store_prune()
         store_flush(force=True)
     return results, from_cache
@@ -598,11 +673,21 @@ store_load()
 
 # ---------- PanSou bridge ----------
 PANSOU = os.environ.get('PANSOU_URL', 'http://host.docker.internal:8085')
+_ps_cache = {}
+_ps_lock = threading.Lock()
 def pansou_search(kw):
+    with _ps_lock:
+        e = _ps_cache.get(kw)
+        if e and time.time() - e[0] < 600:
+            return e[1]
     s, b = http_req(f'{PANSOU}/api/search', {'kw': kw, 'res': 'merge'},
-                    headers={'Content-Type': 'application/json'})
-    # http_req already json-encodes dict; the header above is redundant but harmless
-    return json.loads(b)
+                    headers={'Content-Type': 'application/json'}, timeout=30)
+    d = json.loads(b)
+    with _ps_lock:
+        _ps_cache[kw] = (time.time(), d)
+        if len(_ps_cache) > 32:
+            _ps_cache.pop(next(iter(_ps_cache)))
+    return d
 
 # ---------- HTTP server ----------
 class H(BaseHTTPRequestHandler):
@@ -613,6 +698,18 @@ class H(BaseHTTPRequestHandler):
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers(); self.wfile.write(body)
+    def ndjson_open(self):
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/x-ndjson; charset=utf-8')
+        self.send_header('Cache-Control', 'no-cache')
+        self.send_header('X-Accel-Buffering', 'no')
+        self.end_headers()
+    def ndjson(self, obj):
+        try:
+            self.wfile.write((json.dumps(obj, ensure_ascii=False) + '\n').encode())
+            self.wfile.flush()
+        except Exception:
+            pass
     def do_GET(self):
         if self.path == '/api/health':
             self.send_json({'status': 'ok', 'providers': list(NAMES.keys()), 'pansou': PANSOU_ENABLED}); return
@@ -634,6 +731,16 @@ class H(BaseHTTPRequestHandler):
                 if isinstance(it, str): items.append({'url': it, 'password': ''})
                 elif isinstance(it, dict) and it.get('url'): items.append(it)
             if not items: self.send_json({'error': '没有识别到链接'}, 400); return
+            if payload.get('stream'):
+                self.ndjson_open()
+                self.ndjson({'type': 'meta', 'total': min(len(items), 200)})
+                stats = {'alive': 0, 'dead': 0, 'unknown': 0}
+                def cb(r):
+                    stats[r['status']] += 1
+                    self.ndjson({'type': 'result', 'result': r})
+                _res, from_cache = run_checks_cached(items, on_result=cb)
+                self.ndjson({'type': 'done', 'stats': stats, 'from_cache': from_cache})
+                return
             results, from_cache = run_checks_cached(items)
             stats = {k: sum(1 for r in results if r['status'] == k) for k in ('alive', 'dead', 'unknown')}
             self.send_json({'total': len(results), 'stats': stats, 'from_cache': from_cache, 'results': results}); return
@@ -687,6 +794,19 @@ class H(BaseHTTPRequestHandler):
             filtered_dead = before - len(items)
             # 可检测的网盘排前面,磁力/其他排最后,保证 200 条上限先花在能判定的链接上
             items.sort(key=lambda it: 1 if (it['url'].startswith('magnet:') or detect_provider(it['url'])[1] is None) else 0)
+            if payload.get('stream'):
+                self.ndjson_open()
+                self.ndjson({'type': 'meta', 'total': min(len(items), 200), 'found': found, 'filtered_old': filtered_old, 'filtered_dead': filtered_dead})
+                stats = {'alive': 0, 'dead': 0, 'unknown': 0}
+                from_cache = 0
+                if items:
+                    def cb(r):
+                        r = dict(r); r['note'] = meta.get(r['url'], {}).get('note', '')
+                        stats[r['status']] += 1
+                        self.ndjson({'type': 'result', 'result': r})
+                    _res, from_cache = run_checks_cached(items, on_result=cb)
+                self.ndjson({'type': 'done', 'stats': stats, 'from_cache': from_cache})
+                return
             if not items:
                 self.send_json({'total': 0, 'found': found, 'filtered_old': filtered_old, 'filtered_dead': filtered_dead, 'from_cache': 0, 'stats': {'alive':0,'dead':0,'unknown':0}, 'results': []}); return
             results, from_cache = run_checks_cached(items)
@@ -912,14 +1032,40 @@ function switchTab(t){
 function openDonate(){document.getElementById('donateOverlay').classList.add('open')}
 function closeDonate(){document.getElementById('donateOverlay').classList.remove('open')}
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDonate()});
+let renderTimer=null;
+function renderSoon(){ if(renderTimer)return; renderTimer=setTimeout(()=>{renderTimer=null;render()},120); }
 async function call(path, body, btn){
-  const label=btn.textContent; btn.disabled=true; btn.textContent='检测中…（链接多时要等一会儿）';
+  const label=btn.textContent; btn.disabled=true; btn.textContent='检测中…';
+  FILTER='all'; ALL=[];
+  LAST={total:0,stats:{alive:0,dead:0,unknown:0},from_cache:0};
+  if(path.indexOf('pansou')>=0){LAST.found=0;LAST.filtered_old=0;LAST.filtered_dead=0}
+  render();
+  const progress=()=>{btn.textContent='检测中… '+ALL.length+'/'+(LAST.total||'…')};
   try{
-    const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const d=await r.json();
-    if(d.error){alert(d.error);return}
-    ALL=d.results; LAST=d; FILTER='all'; render();
-  }catch(e){alert('请求失败：'+e)}
+    const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,stream:true})});
+    if(!r.ok||!r.body){const d=await r.json().catch(()=>({})); if(d.error){alert(d.error);return} throw new Error('HTTP '+r.status)}
+    const reader=r.body.getReader(), dec=new TextDecoder(); let buf='';
+    for(;;){
+      const {done,value}=await reader.read(); if(done)break;
+      buf+=dec.decode(value,{stream:true});
+      let i; while((i=buf.indexOf('\n'))>=0){
+        const line=buf.slice(0,i).trim(); buf=buf.slice(i+1); if(!line)continue;
+        const m=JSON.parse(line);
+        if(m.type=='meta'){LAST.total=m.total; if(m.found!==undefined){LAST.found=m.found;LAST.filtered_old=m.filtered_old;LAST.filtered_dead=m.filtered_dead} progress(); renderSoon()}
+        else if(m.type=='result'){ALL.push(m.result); LAST.stats[m.result.status]++; progress(); renderSoon()}
+        else if(m.type=='done'){LAST.stats=m.stats; LAST.from_cache=m.from_cache}
+      }
+    }
+    if(renderTimer){clearTimeout(renderTimer);renderTimer=null}
+    render();
+  }catch(e){
+    try{
+      const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const d=await r.json();
+      if(d.error){alert(d.error);return}
+      ALL=d.results; LAST=d; FILTER='all'; render();
+    }catch(e2){alert('请求失败：'+e2)}
+  }
   finally{btn.disabled=false; btn.textContent=label}
 }
 function runPaste(){call('/api/check',{text:document.getElementById('text').value},document.getElementById('btn1'))}
