@@ -2,7 +2,7 @@
 # PanCheck - 网盘分享链接失效检测 (stdlib only)
 # 三态保守判定: alive / dead / unknown。只有拿到网盘官方接口的明确信号才判 dead,
 # 验证码/限流/超时/未知响应一律 unknown,避免误杀。
-import hashlib, json, os, re, threading, time, urllib.request, urllib.parse, urllib.error, http.cookiejar
+import base64, hashlib, json, os, re, threading, time, urllib.request, urllib.parse, urllib.error, http.cookiejar
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from concurrent.futures import ThreadPoolExecutor
@@ -129,6 +129,7 @@ def check_115(url, pwd):
         return verdict('alive', '分享正常', data.get('share_title', '') if isinstance(data, dict) else '')
     errno = d.get('errno'); err = d.get('error', '')
     if errno in (4100009, 4100010): return verdict('dead', err or '链接已失效')
+    if errno == 990002: return verdict('dead', '分享不存在')
     if errno == 4100012: return verdict('alive', '链接有效，需要访问码')
     if any(k in str(err) for k in ('失效', '取消', '删除', '不存在')): return verdict('dead', err)
     return verdict('unknown', f'115 返回 errno={errno} {err}')
@@ -172,6 +173,16 @@ def check_tianyi(url, pwd):
         return verdict('unknown', f'天翼返回 {code or e.code}')
     except Exception as e:
         return verdict('unknown', f'网络错误: {e}')
+    if '<shareVO>' in b:
+        # 有效分享返回的是 XML shareVO(带 fileId/fileName),不是 JSON
+        fm = re.search(r'<fileName>([^<]*)</fileName>', b)
+        return verdict('alive', '分享正常', fm.group(1) if fm else '')
+    if '<error>' in b:
+        cm = re.search(r'<code>([^<]+)</code>', b)
+        ecode = cm.group(1) if cm else ''
+        if 'NotFound' in ecode: return verdict('dead', '分享不存在')
+        if ecode == 'ShareAuditNotPass': return verdict('dead', '分享审核未通过（已被平台封禁）')
+        return verdict('unknown', f'天翼返回 {ecode}')
     try:
         d = json.loads(b)
         if d.get('res_code') == 0:
@@ -279,6 +290,131 @@ def check_guangya(url, pwd):
         return verdict('alive', '分享正常', lst[0].get('fileName', ''))
     return verdict('unknown', '分享存在，但文件列表为空')
 
+# ---------- 移动云盘:接口报文是 AES-128-CBC 加密的,标准库没有 AES,这里带一份纯 Python 实现(已过 FIPS-197 向量) ----------
+def _aes_tables():
+    exp, log = [0]*512, [0]*256
+    x = 1
+    for i in range(255):
+        exp[i] = x; log[x] = i
+        x ^= (((x << 1) & 0xFF) ^ (0x1B if x & 0x80 else 0)); x &= 0xFF
+    for i in range(255, 512): exp[i] = exp[i-255]
+    sb = []
+    for a in range(256):
+        iv = 0 if a == 0 else exp[255 - log[a]]
+        s = iv ^ ((iv << 1 | iv >> 7) & 0xFF) ^ ((iv << 2 | iv >> 6) & 0xFF) ^ ((iv << 3 | iv >> 5) & 0xFF) ^ ((iv << 4 | iv >> 4) & 0xFF) ^ 0x63
+        sb.append(s & 0xFF)
+    isb = [0]*256
+    for i, v in enumerate(sb): isb[v] = i
+    return sb, isb
+_AES_SB, _AES_ISB = _aes_tables()
+_AES_RCON = [1, 2, 4, 8, 16, 32, 64, 128, 27, 54]
+def _aes_xt(a): return ((a << 1) & 0xFF) ^ (0x1B if a & 0x80 else 0)
+def _aes_mul(a, b):
+    r = 0
+    while b:
+        if b & 1: r ^= a
+        a = _aes_xt(a); b >>= 1
+    return r
+def _aes_rk(key):
+    w = list(key)
+    for i in range(4, 44):
+        t = w[4*(i-1):4*i]
+        if i % 4 == 0:
+            t = [_AES_SB[t[1]] ^ _AES_RCON[i//4 - 1], _AES_SB[t[2]], _AES_SB[t[3]], _AES_SB[t[0]]]
+        w += [w[4*(i-4)+j] ^ t[j] for j in range(4)]
+    return [w[16*r:16*r+16] for r in range(11)]
+def _aes_shift(s, inv=False):
+    o = [0]*16
+    for r in range(4):
+        for c in range(4):
+            src = (c - r) % 4 if inv else (c + r) % 4
+            o[r + 4*c] = s[r + 4*src]
+    return o
+def _aes_mix(s, inv=False):
+    o = [0]*16
+    for c in range(4):
+        a, b, cc, d = s[4*c:4*c+4]
+        if not inv:
+            o[4*c] = _aes_mul(a,2) ^ _aes_mul(b,3) ^ cc ^ d
+            o[4*c+1] = a ^ _aes_mul(b,2) ^ _aes_mul(cc,3) ^ d
+            o[4*c+2] = a ^ b ^ _aes_mul(cc,2) ^ _aes_mul(d,3)
+            o[4*c+3] = _aes_mul(a,3) ^ b ^ cc ^ _aes_mul(d,2)
+        else:
+            o[4*c] = _aes_mul(a,14) ^ _aes_mul(b,11) ^ _aes_mul(cc,13) ^ _aes_mul(d,9)
+            o[4*c+1] = _aes_mul(a,9) ^ _aes_mul(b,14) ^ _aes_mul(cc,11) ^ _aes_mul(d,13)
+            o[4*c+2] = _aes_mul(a,13) ^ _aes_mul(b,9) ^ _aes_mul(cc,14) ^ _aes_mul(d,11)
+            o[4*c+3] = _aes_mul(a,11) ^ _aes_mul(b,13) ^ _aes_mul(cc,9) ^ _aes_mul(d,14)
+    return o
+def _aes_enc(key, blk):
+    rk = _aes_rk(key)
+    s = [x ^ k for x, k in zip(blk, rk[0])]
+    for rnd in range(1, 10):
+        s = _aes_mix(_aes_shift([_AES_SB[x] for x in s]))
+        s = [x ^ k for x, k in zip(s, rk[rnd])]
+    s = _aes_shift([_AES_SB[x] for x in s])
+    return bytes(x ^ k for x, k in zip(s, rk[10]))
+def _aes_dec(key, blk):
+    rk = _aes_rk(key)
+    s = [x ^ k for x, k in zip(blk, rk[10])]
+    for rnd in range(9, 0, -1):
+        s = [_AES_ISB[x] for x in _aes_shift(s, inv=True)]
+        s = [x ^ k for x, k in zip(s, rk[rnd])]
+        s = _aes_mix(s, inv=True)
+    s = [_AES_ISB[x] for x in _aes_shift(s, inv=True)]
+    return bytes(x ^ k for x, k in zip(s, rk[0]))
+_MOBILE_KEY = b'PVGDwmcvfs1uV3d1'
+def _mobile_enc(obj):
+    raw = json.dumps(obj, separators=(',', ':')).encode()
+    pad = 16 - len(raw) % 16
+    raw += bytes([pad]) * pad
+    iv = os.urandom(16)
+    out, prev = b'', iv
+    for i in range(0, len(raw), 16):
+        blk = bytes(a ^ b for a, b in zip(raw[i:i+16], prev))
+        enc = _aes_enc(_MOBILE_KEY, blk)
+        out += enc; prev = enc
+    return base64.b64encode(iv + out).decode()
+def _mobile_dec(b64):
+    data = base64.b64decode(b64)
+    iv, body = data[:16], data[16:]
+    if len(body) % 16: raise ValueError('bad len')
+    out, prev = b'', iv
+    for i in range(0, len(body), 16):
+        dec = _aes_dec(_MOBILE_KEY, body[i:i+16])
+        out += bytes(a ^ b for a, b in zip(dec, prev)); prev = body[i:i+16]
+    return out[:-out[-1]].decode('utf-8', 'replace')
+
+def check_mobile(url, pwd):
+    m = (re.search(r'yun\.139\.com/shareweb/#/w/i/([^&/?#]+)', url)
+         or re.search(r'caiyun\.139\.com/w/i/([^&/?#]+)', url)
+         or re.search(r'caiyun\.139\.com/m/i\?([^&/?#]+)', url)
+         or re.search(r'caiyun\.feixin\.10086\.cn/([^&/?#]+)', url))
+    if not m: return verdict('unknown', '链接格式无法识别')
+    payload = {'getOutLinkInfoReq': {'account': '', 'linkID': m.group(1), 'passwd': pwd or '', 'caSrt': 1, 'coSrt': 1, 'srtDr': 0, 'bNum': 1, 'pCaID': 'root', 'eNum': 200},
+               'commonAccountInfo': {'account': '', 'accountType': 1}}
+    hdr = {'Content-Type': 'application/json', 'hcy-cool-flag': '1', 'x-deviceinfo': '||3|12.27.0|chrome|131.0.0.0|5c7c68368f048245e1ce47f1c0f8f2d0||windows 10|1536X695|zh-CN|||'}
+    try:
+        s, b = http_req('https://share-kd-njs.yun.139.com/yun-share/richlifeApp/devapp/IOutLink/getOutLinkInfoV6',
+                        _mobile_enc(payload), hdr)
+        d = json.loads(_mobile_dec(b.strip()))
+    except Exception:
+        return verdict('unknown', '接口请求失败')
+    code, desc = str(d.get('resultCode', '')), str(d.get('desc') or '')
+    data = d.get('data')
+    if code == '0' and data:
+        return verdict('alive', '分享正常', str(data.get('lkName') or ''))
+    if any(k in desc for k in ('提取码', '访问码')) or '密码' in desc:
+        return verdict('alive', '链接有效,但提取码不对', '', note='locked')
+    if any(k in desc for k in ('失效', '不存在', '过期', '取消', '删除')):
+        return verdict('dead', desc[:40])
+    if code == '200000727':
+        return verdict('dead', '外链不存在/已被分享者取消')
+    return verdict('unknown', (desc or '未知响应')[:40])
+
+def check_pikpak(url, pwd):
+    # PikPak 分享接口强制 captcha 令牌(且令牌签名由其网页端生成),无法匿名判定;识别出来如实报未知
+    return verdict('unknown', 'PikPak 需验证码校验,暂无法匿名检测')
+
 PROVIDERS = [
     ('quark',  ('pan.quark.cn',), check_quark),
     ('uc',     ('drive.uc.cn',), check_uc),
@@ -289,8 +425,10 @@ PROVIDERS = [
     ('tianyi', ('cloud.189.cn', 'h5.cloud.189.cn'), check_tianyi),
     ('xunlei', ('pan.xunlei.com',), check_xunlei),
     ('guangya', ('guangyapan.com',), check_guangya),
+    ('mobile', ('yun.139.com', 'caiyun.139.com', 'caiyun.feixin.10086.cn'), check_mobile),
+    ('pikpak', ('mypikpak.com',), check_pikpak),
 ]
-NAMES = {'quark':'夸克','uc':'UC','aliyun':'阿里','baidu':'百度','115':'115','123':'123云盘','tianyi':'天翼','xunlei':'迅雷','guangya':'光鸭','magnet':'磁力','other':'其他'}
+NAMES = {'quark':'夸克','uc':'UC','aliyun':'阿里','baidu':'百度','115':'115','123':'123云盘','tianyi':'天翼','xunlei':'迅雷','guangya':'光鸭','mobile':'移动','pikpak':'PikPak','magnet':'磁力','other':'其他'}
 
 def detect_provider(url):
     if url.startswith('magnet:'): return 'magnet', None
@@ -342,7 +480,7 @@ def run_checks(items):
 STORE_PATH = os.environ.get('PANCHECK_STORE') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'checkstore.json')
 CACHE_TTL = 48 * 3600
 # 判定逻辑版本:改任何一家的判定就 +1,旧版存下的非 dead 结果自动作废重验(dead 黑名单不受影响,永久有效)
-CHECKS_VERSION = 3
+CHECKS_VERSION = 4
 _store = {}
 _store_lock = threading.Lock()
 _store_dirty_at = 0.0
@@ -567,7 +705,7 @@ a{color:#2563eb;word-break:break-all}.note{color:#6b7280;font-size:12px}
 .toolbar button{background:#fff;border:1px solid #d7dce5;border-radius:8px;padding:6px 14px;cursor:pointer;font-size:13px}
 </style></head><body><div class="wrap">
 <h1>PanCheck 网盘失效检测</h1>
-<div class="sub">支持 夸克 / UC / 阿里 / 百度 / 115 / 123云盘 / 天翼 / 光鸭 / 迅雷 的官方接口判定。判定分三态：只有拿到明确信号才判失效，拿不准的一律“未知”，不误杀。</div>
+<div class="sub">支持 夸克 / UC / 阿里 / 百度 / 115 / 123云盘 / 天翼 / 光鸭 / 迅雷 / 移动 的官方接口判定（PikPak、磁力暂无法匿名检测）。判定分三态：只有拿到明确信号才判失效，拿不准的一律“未知”，不误杀。</div>
 <div class="tabs"><div class="tab on" id="tabPaste" onclick="switchTab('paste')">批量粘贴检测</div><div class="tab" id="tabSearch" onclick="switchTab('search')">盘搜关键词检测</div></div>
 <div class="card" id="panePaste">
 <textarea id="text" placeholder="把链接（或带链接的整段文案）粘进来，一行一个或整段都行，提取码会自动识别…"></textarea>

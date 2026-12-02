@@ -6,7 +6,7 @@
 
 逐家调用网盘**官方接口**批量检测分享链接是否有效 · 无缝对接 [PanSou 盘搜](https://github.com/fish2018/pansou)，搜完当场验活
 
-![Python](https://img.shields.io/badge/Python-3.12-blue) ![Docker](https://img.shields.io/badge/Docker-ready-2496ED) ![Providers](https://img.shields.io/badge/%E6%94%AF%E6%8C%81%E7%BD%91%E7%9B%98-9%20%E5%AE%B6-green) ![Dependencies](https://img.shields.io/badge/%E4%BE%9D%E8%B5%96-%E9%9B%B6-orange) ![License](https://img.shields.io/badge/License-MIT-yellow)
+![Python](https://img.shields.io/badge/Python-3.12-blue) ![Docker](https://img.shields.io/badge/Docker-ready-2496ED) ![Providers](https://img.shields.io/badge/%E6%94%AF%E6%8C%81%E7%BD%91%E7%9B%98-10%20%E5%AE%B6-green) ![Dependencies](https://img.shields.io/badge/%E4%BE%9D%E8%B5%96-%E9%9B%B6-orange) ![License](https://img.shields.io/badge/License-MIT-yellow)
 
 </div>
 
@@ -44,7 +44,7 @@ flowchart LR
     F --> G[死链写入黑名单<br/>越用越干净]
 ```
 
-## 支持的网盘（9 家全覆盖）
+## 支持的网盘（10 家可判定）
 
 | 网盘 | 判定方式 | 备注 |
 | --- | --- | --- |
@@ -57,6 +57,8 @@ flowchart LR
 | 天翼 | getShareInfoByCodeV2 接口 | |
 | 光鸭 | 匿名分享凭证 + 文件列表两步验证 | 带回资源标题 |
 | 迅雷 | 风控令牌（设备签名换 captcha token）+ 分享状态接口 | 参数取自公开客户端实现；能区分「提取码不对」 |
+| 移动云盘 | getOutLinkInfoV6 接口（报文 AES-128-CBC 加密） | 仓库内含纯 Python AES 实现（已过 FIPS-197 测试向量），依然零依赖 |
+| PikPak / 磁力 | — | PikPak 分享接口强制验证码令牌、磁力没有失效概念，均如实报告「未知」 |
 
 ## 判定原则：三态保守，绝不误杀
 
